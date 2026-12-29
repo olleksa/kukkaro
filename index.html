@@ -226,10 +226,17 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
   .plantbl td:nth-child(5){grid-area:a}
   .plantbl .who,.plantbl .sub{max-width:none;white-space:normal}
 }
+/* v8.3 */
+.searchbox{position:relative;display:flex;align-items:center;flex:1 1 220px;min-width:0}
+.searchbox .sicon{position:absolute;left:10px;color:var(--accent);pointer-events:none}
+.searchbox input[type=search]{width:100%;padding:9px 34px 9px 34px;border:2px solid var(--accent);background:var(--accent-soft);border-radius:10px;font-weight:600}
+.searchbox input[type=search]::placeholder{font-weight:500;color:var(--ink-3)}
+.searchbox input[type=search]::-webkit-search-cancel-button{display:none}
+.searchbox .sclear{position:absolute;right:6px;border:0;background:var(--surface);color:var(--ink-2);width:24px;height:24px;border-radius:999px;cursor:pointer;font-size:16px;line-height:1}
 </style>
 <header class="top">
   <div class="wrap topbar">
-    <div class="brand"><b>Kukkaro</b><span id="acct" title="Version 8.2, built 21.12.2026 17:44">household money · v8.2 · 261221.1744</span></div>
+    <div class="brand"><b>Kukkaro</b><span id="acct" title="Version 8.3, built 21.12.2026 23:19">household money · v8.3 · 261221.2319</span></div>
     <div class="period">
       <label class="muted" for="period">Period</label>
       <select id="period">
@@ -655,6 +662,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     sheet: null,
     setupTab: "cats",
     planSrc: "all",
+    planF: { q: "", cat: "", tag: "" },
     pfrom: null,
     pto: null
   };
@@ -782,6 +790,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
       const span = monthDiff(ms[0], ms[ms.length - 1]) + 1;
       autoFreq[lab] = ms.length >= 3 && ms.length / span >= 0.75 ? "monthly" : "irregular";
     }
+    const recRules = cfg.recurring || [];
     const acctMap = Object.fromEntries((cfg.accounts || []).map((a) => [a.id, a]));
     const ibans = new Set((cfg.accounts || []).map((a) => normIban(a.iban)).filter(Boolean));
     const cardMonths = /* @__PURE__ */ new Set();
@@ -830,7 +839,9 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
         group = "Transfers";
         note = "money paid into the card";
       }
-      const fSet = (li == null ? void 0 : li.freq) || null;
+      const fLabel = (li == null ? void 0 : li.freq) || null;
+      const rr = recRules.find((r) => recMatch(r, t, cat));
+      const fSet = rr ? rr.freq : fLabel;
       return {
         t,
         a,
@@ -841,6 +852,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
         note,
         freq: fSet || autoFreq[t.label] || "irregular",
         freqAuto: !fSet,
+        freqRule: rr ? rr.id : null,
         unsorted: !li && !t.cat && kind !== "transfer"
       };
     };
@@ -979,7 +991,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     ${tb("irr", D.single ? "Irregular" : "Irregular / month", fmt0(avgSpend - avgReg), "one-offs and occasional")}
     ${tb("net", D.single ? "Net" : "Net / month", (avgInc - avgSpend >= 0 ? "+" : "") + fmt0(avgInc - avgSpend), "month by month")}
     ${(() => {
-      const nx = planItems(TODAY_ISO, addDays(TODAY_ISO, 30)).filter((i) => !i.paid && i.amount < 0);
+      const nx = planItems(TODAY_ISO, addDays(TODAY_ISO, 30)).filter((i) => !i.paid && !i.skipped && i.amount < 0);
       return `<button class="tile tilebtn" data-tab="plan"><span class="k">Expected next 30 days</span><span class="v">${fmt0(nx.reduce((s, i) => s - i.amount, 0))}</span><span class="s">${nx.length} payments \xB7 open plan \u203A</span></button>`;
     })()}
   </div>`;
@@ -1047,7 +1059,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
       <div class="row" style="justify-content:space-between"><div class="crumbs">${crumbs.join("")}</div><div class="row">${flowSeg}${dimSeg}${regSeg}</div></div>
       <div class="chartbox">${stackedBars(months, series, byMonth, colorOf, MORE)}</div>
       <div class="legend">${series.map((k) => `<button data-drill="${k === MORE ? "" : esc(k)}" ${k === MORE ? `title="${esc(morePresent.join(", "))}"` : ""}><i style="background:${colorOf(k)}"></i>${esc(k)}</button>`).join("")}</div>
-      <p class="muted" style="margin:0;font-size:12px">Click a bar segment to drill into it; click a month label to list that month's transactions.</p>
+      <p class="muted" style="margin:0;font-size:12px">Tap a bar to drill into it; tap a month name to list that month's transactions.</p>
     </section>
     <section class="panel rankpanel" style="display:grid;gap:10px;align-content:start">
       <h3>${lv === "group" ? "Groups" : lv === "category" ? "Categories" : "Labels"} \xB7 ${esc(D.plabel)}</h3>
@@ -1086,11 +1098,12 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
         const y1 = y(acc + v), y0 = y(acc);
         acc += v;
         const h = Math.max(0, y0 - y1 - 2);
-        g += `<rect class="seg-r" ${noDrill ? "" : `data-drill="${k === more ? "" : esc(k)}"`} data-month="${m}" x="${cx - bw / 2}" y="${y1}" width="${bw}" height="${h}" rx="3" fill="${colorOf(k)}" style="cursor:pointer"><title>${esc(k)} \xB7 ${ymLong(m)}: ${fmt(v)}</title></rect>`;
+        g += `<rect class="seg-r" onclick="" ${noDrill ? "" : `data-drill="${k === more ? "" : esc(k)}"`} data-month="${m}" x="${cx - bw / 2}" y="${y1}" width="${bw}" height="${h}" rx="3" fill="${colorOf(k)}" style="cursor:pointer"><title>${esc(k)} \xB7 ${ymLong(m)}: ${fmt(v)}</title></rect>`;
       });
       const sel = S.selMonth === m;
       g += `<text x="${cx}" y="${y(totals[i]) - 6}" text-anchor="middle" font-size="${narrow ? 10 : 11}" font-weight="600" fill="var(--ink-2)">${totals[i] ? narrow && totals[i] >= 1e3 ? (Math.round(totals[i] / 100) / 10).toString().replace(".", ",") + "k" : fmt0(totals[i]) : ""}</text>`;
-      g += `<text data-month="${m}" x="${cx}" y="${H - 10}" text-anchor="middle" font-size="12" font-weight="${sel ? 800 : 500}" fill="${sel ? "var(--ink)" : "var(--ink-3)"}" style="cursor:pointer;${sel ? "text-decoration:underline" : ""}">${narrow ? MONTHN[+m.slice(5) - 1] : ymLabel(m)}${m === CUR_YM ? "*" : ""}</text>`;
+      g += `<rect data-month="${m}" onclick="" x="${cx - step / 2}" y="${H - padB + 4}" width="${step}" height="${padB - 4}" fill="transparent" style="cursor:pointer"/>`;
+      g += `<text data-month="${m}" onclick="" x="${cx}" y="${H - 10}" text-anchor="middle" font-size="12" font-weight="${sel ? 800 : 500}" fill="${sel ? "var(--ink)" : "var(--ink-3)"}" style="cursor:pointer;${sel ? "text-decoration:underline" : ""}">${narrow ? MONTHN[+m.slice(5) - 1] : ymLabel(m)}${m === CUR_YM ? "*" : ""}</text>`;
     });
     return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:${narrow ? Math.min(W, 340) : Math.min(W, 520)}px;display:block" role="img" aria-label="Monthly spending, stacked">${g}</svg>`;
   }
@@ -1135,8 +1148,10 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     const st = {};
     for (const e of inP) {
       if (e.kind !== "expense") continue;
-      const s = st[_a = e.t.label] || (st[_a] = {
+      const rk = e.freqRule ? e.t.label + "\0" + e.freqRule : e.t.label;
+      const s = st[_a = rk] || (st[_a] = {
         label: e.t.label,
+        rule: e.freqRule,
         cat: e.cat,
         group: e.group,
         freq: e.freq,
@@ -1206,7 +1221,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     <section class="panel" style="display:grid;gap:10px">
       <div class="row" style="justify-content:space-between"><h3>Regular expenses</h3><span class="muted">Per month = typical payment converted to a monthly amount</span></div>
       <div class="tablewrap"><table><thead><tr><th>Label</th><th>Category</th><th>Repeats</th><th class="amt">Typical</th><th class="amt">Per month</th><th>Last paid</th><th>Next expected</th></tr></thead><tbody>
-      ${reg.map((s) => `<tr><td><button class="btn link" data-gotolabel="${esc(s.label)}">${esc(s.label)}</button></td><td><span class="muted">${esc(s.group)} \u203A</span> ${esc(s.cat)}</td>
+      ${reg.map((s) => `<tr><td><button class="btn link" data-gotolabel="${esc(s.label)}">${esc(s.label)}</button>${s.rule ? ` <span class="pill">${esc(recRange((S.cfg.recurring || []).find((r) => r.id === s.rule) || {}))}</span>` : ""}</td><td><span class="muted">${esc(s.group)} \u203A</span> ${esc(s.cat)}</td>
         <td>${freqSelect(s, `data-labelfreq="${esc(s.label)}"`)}</td><td class="amt num">${fmt(s.typical)}</td><td class="amt num">${s.stopped ? `<s class="muted">${fmt(s.perMonth)}</s>` : `<b>${fmt(s.perMonth)}</b>`}</td>
         <td class="num">${dLabel(s.last)}</td><td class="num">${s.stopped ? '<span class="pill" title="No payment for over two periods; left out of the total">stopped?</span>' : s.next ? s.next < TODAY.toISOString().slice(0, 10) ? `<span class="pill warn">${dLabel(s.next)}</span>` : dLabel(s.next) : ""}</td></tr>`).join("")}
       <tr><td colspan="4"><b>Total</b></td><td class="amt num"><b>${fmt(regTot)}</b></td><td colspan="2"></td></tr></tbody></table></div>
@@ -1215,6 +1230,11 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     ${cand.length ? `<section class="panel" style="display:grid;gap:10px"><h3>Seen in several months but marked irregular</h3><p class="muted" style="margin:0">If any of these are really recurring, set how often they repeat.</p>
       <div class="tablewrap"><table><thead><tr><th>Label</th><th>Category</th><th>Months seen</th><th class="amt">Total</th><th>Repeats</th></tr></thead><tbody>
       ${cand.map((s) => `<tr><td><button class="btn link" data-gotolabel="${esc(s.label)}">${esc(s.label)}</button></td><td>${esc(s.cat)}</td><td class="num">${Object.keys(s.months).length}</td><td class="amt num">${fmt(s.total)}</td><td>${freqSelect(s, `data-labelfreq="${esc(s.label)}"`)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
+    <section class="panel" style="display:grid;gap:10px">
+      <div class="row" style="justify-content:space-between"><h3>Regularity rules</h3><button class="btn primary small" data-sh-rec="">\uFF0B New rule</button></div>
+      <p class="muted" style="margin:0">Decide what counts as regular by more than the label: for example, \u201C\u0414\u0430\u0448\u0438\u043D\u0430 \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430\u201D of 130\u2013140 \u20AC is monthly, other amounts are one-offs. A rule wins over the label's own setting.</p>
+      ${(S.cfg.recurring || []).length ? `<div class="setgroup">${S.cfg.recurring.map((r) => `<button class="setrow" data-sh-rec="${esc(r.id)}"><span>${recText(r)}</span><b>${esc(r.freq)}</b></button>`).join("")}</div>` : ""}
+    </section>
     <section class="panel" style="display:grid;gap:10px"><h3>Largest irregular expenses</h3>${txTable(big, true)}</section>`;
   }
   function vTx() {
@@ -1223,12 +1243,12 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     let list = D.inP.filter((e) => {
       if (f.ym && !e.t.date.startsWith(f.ym)) return false;
       if (f.cat && e.cat !== f.cat) return false;
-      if (f.tag && !(e.t.tags || []).includes(f.tag)) return false;
+      if (f.tag === "__none" ? (e.t.tags || []).length : f.tag && !(e.t.tags || []).includes(f.tag)) return false;
       if (f.only === "unsorted" && !e.unsorted) return false;
       if (f.only === "expense" && e.kind !== "expense") return false;
       if (f.only === "income" && e.kind !== "income") return false;
       if (f.only === "transfer" && e.kind !== "transfer") return false;
-      if (q && !`${e.t.payee} ${e.t.message} ${e.t.label} ${e.cat} ${e.group} ${e.t.amount} ${(e.t.tags || []).map((x) => "#" + x).join(" ")} ${e.t.note || ""}`.toLowerCase().includes(q)) return false;
+      if (q && !matchQuery(q, e.t.amount, `${e.t.payee} ${e.t.message} ${e.t.label} ${e.cat} ${e.group} ${(e.t.tags || []).map((x) => "#" + x).join(" ")} ${e.t.note || ""}`)) return false;
       return true;
     });
     const nUns = D.inP.filter((e) => e.unsorted).length;
@@ -1242,10 +1262,10 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     ${unsortedPanel()}
     <section class="panel" style="display:grid;gap:12px">
       <div class="row">
-        <input type="search" id="tx-q" placeholder="Search payee, message, label, amount" value="${esc(f.q)}" style="flex:1;min-width:200px" aria-label="Search">
+        ${searchBox("tx-q", f.q, "Search name, label or amount (e.g. 45,90)")}
         <select id="tx-ym" aria-label="Month"><option value="">All months</option>${D.months.slice().reverse().map((m) => `<option value="${m}" ${f.ym === m ? "selected" : ""}>${ymLong(m)}</option>`).join("")}</select>
         <select id="tx-cat" aria-label="Category"><option value="">All categories</option>${catOptions(f.cat)}</select>
-        ${tags.length ? `<select id="tx-tag" aria-label="Tag"><option value="">All tags</option>${tags.map((x) => `<option value="${esc(x)}" ${f.tag === x ? "selected" : ""}>#${esc(x)}</option>`).join("")}</select>` : ""}
+        <select id="tx-tag" aria-label="Tag"><option value="">All tags</option><option value="__none" ${f.tag === "__none" ? "selected" : ""}>No tags</option>${tags.map((x) => `<option value="${esc(x)}" ${f.tag === x ? "selected" : ""}>#${esc(x)}</option>`).join("")}</select>
         <select id="tx-only" aria-label="Type">${[["", "Everything"], ["expense", "Spending"], ["income", "Income"], ["transfer", "Own transfers"], ["unsorted", "Needs category"]].map(([v, n]) => `<option value="${v}" ${f.only === v ? "selected" : ""}>${n}</option>`).join("")}</select>
       </div>
       <div class="row" style="justify-content:space-between"><span class="muted num">${list.length} transactions \xB7 net ${fmt(list.reduce((s, e) => s + e.t.amount, 0))}</span>${list.length ? `<button class="btn small" data-bulktag>Tag these ${list.length}\u2026</button>` : ""}</div>
@@ -1712,12 +1732,27 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
       label: p.label,
       cat: ((_a = S.cfg.labels[p.label]) == null ? void 0 : _a.cat) || (p.amount > 0 ? "Other income" : "Uncategorized"),
       note: p.note,
+      tags: p.tags || [],
       src: "planned",
       repeat: p.repeat
     });
     if (S.cfg.predictOn !== false) items.push(...predicted(from, to, new Set(plans.map((p) => p.label))));
     const used = /* @__PURE__ */ new Set();
+    const skips = S.cfg.planSkips || {}, links = S.cfg.planLinks || {};
+    for (const it of items) {
+      if (skips[it.id]) it.skipped = true;
+      const lid = links[it.id];
+      if (lid) {
+        const le = D.E.find((e) => e.t.id === lid || e.t._parent && e.t._parent.id === lid);
+        if (le) {
+          it.paid = le.t;
+          it.linked = true;
+          used.add(le.t.id);
+        }
+      }
+    }
     for (const it of items.sort((a, b) => a.date.localeCompare(b.date))) {
+      if (it.skipped || it.paid) continue;
       const hit = D.E.find((e) => !used.has(e.t.id) && e.t.label === it.label && Math.abs(e.t.amount - it.amount) <= Math.max(1, Math.abs(it.amount) * 0.15) && Math.abs((new Date(e.t.date) - new Date(it.date)) / 864e5) <= 12);
       if (hit) {
         used.add(hit.t.id);
@@ -1729,8 +1764,12 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
   function vPlan() {
     const from = addDays(TODAY_ISO, -30), horizon = addMonths(`${CUR_YM}-01`, 6, 1);
     const to = addDays(horizon, -1);
-    const items = planItems(from, to);
-    const open = items.filter((i) => !i.paid);
+    const all = planItems(from, to);
+    const F = S.planF;
+    const q = F.q.trim().toLowerCase();
+    const fOk = (i) => (!F.cat || i.cat === F.cat) && (F.tag === "__none" ? !(i.tags || []).length : !F.tag || (i.tags || []).includes(F.tag)) && (!q || matchQuery(q, i.amount, `${i.label} ${i.cat} ${i.note || ""} ${(i.tags || []).map((x) => "#" + x).join(" ")}`));
+    const items = all.filter(fOk);
+    const open = items.filter((i) => !i.paid && !i.skipped);
     const next30 = open.filter((i) => i.date >= TODAY_ISO && i.date <= addDays(TODAY_ISO, 30));
     const overdue = open.filter((i) => i.date < TODAY_ISO);
     const sumOut = (a) => a.filter((i) => i.amount < 0).reduce((s, i) => s - i.amount, 0);
@@ -1745,44 +1784,50 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
       byMonth[m][k] = (byMonth[m][k] || 0) - i.amount;
     });
     const colorOf = (k) => k === "Planned by you" ? "var(--s2)" : "var(--s1)";
-    const sel = S.selMonth && months.includes(S.selMonth) ? S.selMonth : null;
+    const sel = S.selMonth && months.concat([prevYmG(CUR_YM)]).includes(S.selMonth) ? S.selMonth : null;
     const shortEnd = addDays(addMonths(`${CUR_YM}-01`, 2, 1), -1);
     const srcOk = (i) => S.planSrc === "all" || i.src === S.planSrc;
     const list = items.filter(srcOk).filter((i) => sel ? i.date.startsWith(sel) : S.planAll || i.date <= shortEnd).sort((a, b) => a.date.localeCompare(b.date));
     const hidden = !sel && !S.planAll ? items.filter(srcOk).filter((i) => i.date > shortEnd).length : 0;
     const groups = {};
-    list.forEach((i) => {
-      var _a;
-      return (groups[_a = i.date.slice(0, 7)] || (groups[_a] = [])).push(i);
-    });
-    const row = (i) => `<tr${i.paid ? ' style="opacity:.6"' : ""}${i.src === "planned" ? ` class="clickrow" data-sh-plan="${esc(i.planId)}"` : ""}><td class="num" style="white-space:nowrap">${dLabel(i.date)}</td>
-    <td><div class="who">${esc(i.label)}</div><div class="sub">${esc(i.cat)}${i.note ? " \xB7 " + esc(i.note) : ""}</div></td>
+    list.forEach((i) => (groups[i.date.slice(0, 7)] || (groups[i.date.slice(0, 7)] = [])).push(i));
+    const row = (i) => `<tr class="clickrow" data-sh-occ="${esc(i.id)}"${i.paid || i.skipped ? ' style="opacity:.6"' : ""}><td class="num" style="white-space:nowrap">${dLabel(i.date)}</td>
+    <td><div class="who"${i.skipped ? ' style="text-decoration:line-through"' : ""}>${esc(i.label)}</div><div class="sub">${esc(i.cat)}${i.note ? " \xB7 " + esc(i.note) : ""}</div>${(i.tags || []).length ? `<div class="tagline">${tagChips(i.tags)}</div>` : ""}</td>
     <td>${i.src === "planned" ? `<span class="pill">${i.repeat && i.repeat !== "once" ? esc(i.repeat) : "one-off"}</span>` : `<span class="pill auto" title="Predicted from your payment history">${esc(i.freq)} \xB7 history</span>`}</td>
-    <td>${i.paid ? `<span class="ok">\u2713 paid ${dLabel(i.paid.date)}</span>` : i.date < TODAY_ISO ? '<span class="pill warn">not seen yet</span>' : ""}</td>
-    <td class="amt num ${i.amount > 0 ? "pos" : ""}">${i.amount > 0 ? "+" : ""}${fmt(i.paid ? i.paid.amount : i.amount)}${i.src === "planned" ? ` <button class="del" data-delplan="${esc(i.planId)}" title="Delete this plan${i.repeat && i.repeat !== "once" ? " (all repeats)" : ""}" aria-label="Delete plan">\xD7</button>` : ""}</td></tr>`;
+    <td>${i.skipped ? '<span class="pill">skipped</span>' : i.paid ? `<span class="ok">\u2713 ${i.linked ? "linked" : "paid"} ${dLabel(i.paid.date)}</span>` : i.date < TODAY_ISO ? '<span class="pill warn">not seen yet</span>' : ""}</td>
+    <td class="amt num ${i.amount > 0 ? "pos" : ""}">${i.amount > 0 ? "+" : ""}${fmt(i.paid ? i.paid.amount : i.amount)}</td></tr>`;
+    const mine = (S.cfg.planned || []).map((pl) => ({ pl, next: planOccurrences(pl, TODAY_ISO, addDays(TODAY_ISO, 3700))[0], cat: (S.cfg.labels[pl.label] || {}).cat || "" })).filter((x) => fOk({ label: x.pl.label, cat: x.cat, note: x.pl.note, tags: x.pl.tags, amount: x.pl.amount }) && (!sel || planOccurrences(x.pl, sel + "-01", addDays(addMonths(sel + "-01", 1, 1), -1)).length)).sort((a, b) => (a.next || "9999").localeCompare(b.next || "9999"));
+    const tags = [.../* @__PURE__ */ new Set([...allTags(), ...(S.cfg.planned || []).flatMap((x) => x.tags || [])])].sort();
+    const filtered = F.q || F.cat || F.tag || sel;
     return `<div class="tiles">
       ${tile("Expected out, next 30 days", fmt0(sumOut(next30)), `${next30.filter((i) => i.amount < 0).length} payments`)}
       ${tile("Expected in, next 30 days", fmt0(sumIn(next30)), `${next30.filter((i) => i.amount > 0).length} payments`)}
       ${tile("Not seen yet", String(overdue.length), overdue.length ? `${fmt0(sumOut(overdue))} expected in the last 30 days` : "everything expected has arrived")}
     </div>
-    ${(() => {
-      const mine = (S.cfg.planned || []).map((pl) => ({ pl, next: planOccurrences(pl, TODAY_ISO, addDays(TODAY_ISO, 3700))[0] })).sort((a, b) => (a.next || "9999").localeCompare(b.next || "9999"));
-      return `<section class="panel" style="display:grid;gap:10px">
-        <div class="row" style="justify-content:space-between"><h3>Your planned items (${mine.length})</h3><button class="btn primary small" data-sh-plan="">\uFF0B Add expected expense or income</button></div>
-        ${mine.length ? `<div class="setgroup">${mine.map(({ pl, next }) => `<button class="setrow" data-sh-plan="${esc(pl.id)}"><span><b>${esc(pl.label)}</b><span class="sub" style="display:block;max-width:none">${pl.repeat && pl.repeat !== "once" ? esc(pl.repeat) + (pl.until ? " until " + dLabel(pl.until) : "") : "one-off"} \xB7 ${next ? "next " + dLabel(next) : "date passed " + dLabel(pl.date)}${pl.note ? " \xB7 " + esc(pl.note) : ""}</span></span><span class="num ${pl.amount > 0 ? "pos" : ""}">${pl.amount > 0 ? "+" : ""}${fmt(pl.amount)}</span></button>`).join("")}</div>` : `<p class="muted" style="margin:0">Nothing added yet. Add known future costs (a water bill, insurance, a trip) or income, once or repeating. When the real payment is imported it is marked paid.</p>`}
-      </section>`;
-    })()}
+    <section class="panel" style="display:grid;gap:10px">
+      <div class="row">
+        ${searchBox("plan-q", F.q, "Search label, note or amount")}
+        <select id="plan-cat" aria-label="Category"><option value="">All categories</option>${catOptions(F.cat)}</select>
+        <select id="plan-tag" aria-label="Tag"><option value="">All tags</option><option value="__none" ${F.tag === "__none" ? "selected" : ""}>No tags</option>${tags.map((x) => `<option value="${esc(x)}" ${F.tag === x ? "selected" : ""}>#${esc(x)}</option>`).join("")}</select>
+        <select id="plan-month" aria-label="Month"><option value="">All months</option>${months.map((m) => `<option value="${m}" ${sel === m ? "selected" : ""}>${ymLong(m)}</option>`).join("")}</select>
+        ${filtered ? '<button class="btn small" data-planclear>Clear filters</button>' : ""}
+      </div>
+    </section>
+    <section class="panel" style="display:grid;gap:10px">
+      <div class="row" style="justify-content:space-between"><h3>Your planned items (${mine.length})</h3><button class="btn primary small" data-sh-plan="">\uFF0B Add expected expense or income</button></div>
+      ${mine.length ? `<div class="setgroup">${mine.map(({ pl, next, cat }) => `<button class="setrow" data-sh-plan="${esc(pl.id)}"><span><b>${esc(pl.label)}</b><span class="sub" style="display:block;max-width:none">${esc(cat || "no category")} \xB7 ${pl.repeat && pl.repeat !== "once" ? esc(pl.repeat) + (pl.until ? " until " + dLabel(pl.until) : "") : "one-off"} \xB7 ${next ? "next " + dLabel(next) : "date passed " + dLabel(pl.date)}${pl.note ? " \xB7 " + esc(pl.note) : ""}</span>${(pl.tags || []).length ? `<span class="tagline">${tagChips(pl.tags)}</span>` : ""}</span><span class="num ${pl.amount > 0 ? "pos" : ""}">${pl.amount > 0 ? "+" : ""}${fmt(pl.amount)}</span></button>`).join("")}</div>` : `<p class="muted" style="margin:0">${filtered ? "Nothing matches the filters." : "Nothing added yet. Add known future costs (a water bill, insurance, a trip) or income, once or repeating. When the real payment is imported it is marked paid."}</p>`}
+    </section>
     <section class="panel" style="display:grid;gap:12px">
       <div class="row" style="justify-content:space-between"><h3>Expected spending, next 6 months</h3>
         <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="predict-on" ${S.cfg.predictOn !== false ? "checked" : ""}> include regular payments from history</label></div>
       <div class="chartbox">${stackedBars(months, ["Regular (from history)", "Planned by you"], byMonth, colorOf, null, 700, true)}</div>
       <div class="legend"><span class="row"><i style="background:var(--s1)"></i>Regular (from history)</span><span class="row"><i style="background:var(--s2)"></i>Planned by you</span></div>
     </section>
-    <section class="panel" style="display:grid;gap:10px">
-      <div class="row" style="justify-content:space-between"><h3>Upcoming${sel ? " \xB7 " + ymLong(sel) : " and last 30 days"}</h3><div class="seg" role="group" aria-label="Show">${[["all", "All"], ["planned", "Planned by me"], ["predicted", "From history"]].map(([k, n]) => `<button data-plansrc="${k}" aria-pressed="${S.planSrc === k}">${n}</button>`).join("")}</div>${sel ? `<span class="chip">${ymLong(sel)}<button data-clearmonth aria-label="Clear month">\xD7</button></span>` : ""}</div>
-      ${list.length ? `<div class="tablewrap"><table class="plantbl"><tbody>${Object.entries(groups).map(([m, a]) => `<tr><th colspan="4">${ymLong(m)}</th><th class="amt num">${fmt(a.filter((i) => !i.paid).reduce((s, i) => s + i.amount, 0))}</th></tr>${a.map(row).join("")}`).join("")}</tbody></table></div>` : '<p class="muted">Nothing expected. Add an item above.</p>'}
+    <section class="panel" id="planlist" style="display:grid;gap:10px">
+      <div class="row" style="justify-content:space-between"><h3>Upcoming${sel ? " \xB7 " + ymLong(sel) : " and last 30 days"}</h3><div class="seg" role="group" aria-label="Show">${[["all", "All"], ["planned", "Planned by me"], ["predicted", "From history"]].map(([k, n]) => `<button data-plansrc="${k}" aria-pressed="${S.planSrc === k}">${n}</button>`).join("")}</div></div>
+      ${list.length ? `<div class="tablewrap"><table class="plantbl"><tbody>${Object.entries(groups).map(([m, a]) => `<tr><th colspan="4">${ymLong(m)}</th><th class="amt num">${fmt(a.filter((i) => !i.paid && !i.skipped).reduce((s, i) => s + i.amount, 0))}</th></tr>${a.map(row).join("")}`).join("")}</tbody></table></div>` : '<p class="muted">Nothing expected here.</p>'}
       ${hidden ? `<button class="btn" data-planall>Show all 6 months (${hidden} more)</button>` : ""}
-      <p class="muted" style="margin:0;font-size:12px">Tap a month in the chart to see only that month.</p>
+      <p class="muted" style="margin:0;font-size:12px">Tap an item to link it to a transaction that already happened, or to skip it this time. Tap a month in the chart to see only that month.</p>
     </section>`;
   }
   const KIND_NAME = {
@@ -2200,7 +2245,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     </section>
     <section class="panel" style="display:grid;gap:10px">
       <h3>Backup</h3>
-      <p class="muted" style="margin:0;font-size:12px">App version 8.2 \xB7 built 21.12.2026 17:44</p>
+      <p class="muted" style="margin:0;font-size:12px">App version 8.3 \xB7 built 21.12.2026 23:19</p>
       <p class="muted" style="margin:0">Your data is saved ${S.store === "db" ? "with this page and only you can read it" : S.store === "local" ? "in this browser on this device only" : "nowhere (preview)"}. ${D.all.length} transactions over ${D.allMonths.length} months.</p>
       <div class="row"><button class="btn" data-export>Download backup (JSON)</button>
       <label class="btn" for="restore">Restore from backup\u2026</label><input type="file" id="restore" accept=".json,application/json" hidden></div>
@@ -2710,7 +2755,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
         const c = D.catMap[li.cat];
         return `<button class="setrow" data-sh-label="${esc(l)}"><span><b>${esc(l)}</b><span class="sub" style="display:block;max-width:none">${esc(c ? c.group + " \u203A " : "")}${esc(li.cat || "no category")}${li.freq ? " \xB7 " + esc(li.freq) : ""}</span></span><span class="muted num">${labCnt[l] ? labCnt[l] + " \xB7 " + fmt0(Math.abs(labTot[l])) : ""}</span></button>`;
       };
-      body = `<div class="row"><input type="search" id="lab-q" placeholder="Search labels or categories" value="${esc(S.labQ || "")}" style="flex:1;min-width:180px" aria-label="Search labels"><button class="btn primary" data-sh-label="">\uFF0B New label</button></div>
+      body = `<div class="row">${searchBox("lab-q", S.labQ || "", "Search labels or categories")}<button class="btn primary" data-sh-label="">\uFF0B New label</button></div>
       <div class="setlist"><div class="setgroup">${used.map(row).join("") || '<p class="muted">No labels match.</p>'}</div>
       ${unused.length ? `<details id="d-unusedlabels" ${S.open["d-unusedlabels"] ? "open" : ""}><summary>Ready-made labels not used yet (${unused.length})</summary><div class="setgroup">${unused.map(row).join("")}</div></details>` : ""}</div>`;
     } else {
@@ -2732,6 +2777,32 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
     transfer: "Not counted as spending or income (moving money between your own accounts, savings, loan money in and out).",
     repayment: "Credit card repayments: counted as spending only for months where no card statement is imported."
   };
+  const SEARCH_ICON = '<svg class="sicon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  function searchBox(id, value, placeholder) {
+    return `<div class="searchbox">${SEARCH_ICON}<input type="search" id="${id}" value="${esc(value || "")}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off"><button class="sclear" data-clearsearch="${id}" aria-label="Clear search" ${value ? "" : "hidden"}>\xD7</button></div>`;
+  }
+  function matchQuery(q, amount, text) {
+    const nq = q.replace(/\s/g, "").replace(/^[-+−]/, "");
+    if (/^\d+([.,]\d{0,2})?$/.test(nq)) {
+      const a = Math.abs(amount), v = parseFloat(nq.replace(",", "."));
+      if (Math.abs(a - v) < 5e-3) return true;
+      const shown = a.toFixed(2).replace(".", ",");
+      if (shown.startsWith(nq.replace(".", ","))) return true;
+    }
+    return text.toLowerCase().includes(q);
+  }
+  const recMatch = (r, t, cat) => (!r.label || t.label === r.label) && (!r.cat || cat === r.cat) && (!r.contains || `${t.payee || ""} ${t.message || ""}`.toLowerCase().includes(r.contains.toLowerCase())) && (r.min == null || Math.abs(t.amount) >= r.min - 5e-3) && (r.max == null || Math.abs(t.amount) <= r.max + 5e-3);
+  function recRange(r) {
+    return r.min != null && r.max != null ? `${fmt0(r.min)}\u2013${fmt0(r.max)}` : r.min != null ? `from ${fmt0(r.min)}` : r.max != null ? `up to ${fmt0(r.max)}` : "";
+  }
+  function recText(r) {
+    const what = [r.label ? `label <b>${esc(r.label)}</b>` : "", r.cat ? `category <b>${esc(r.cat)}</b>` : "", r.contains ? `text <b class="mono">${esc(r.contains)}</b>` : ""].filter(Boolean).join(", ") || "any transaction";
+    const rg = recRange(r);
+    return `${what}${rg ? `, amount <b class="num">${rg}</b>` : ""}`;
+  }
+  function findOcc(id) {
+    return planItems(addDays(TODAY_ISO, -400), addDays(TODAY_ISO, 400)).find((i) => i.id === id);
+  }
   const groupsList = () => [...new Set(S.cfg.categories.map((c) => c.group))];
   function openSheet(s) {
     S.sheet = s;
@@ -2766,6 +2837,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
           <label>Category${own ? " (this transaction only)" : ""}<button class="pickbtn${e && e.unsorted ? " need" : ""}" data-pick-cat="${esc(t.label)}" data-pick-tx="${esc(t.id)}">${e && e.unsorted ? "Choose\u2026" : esc(e ? e.cat : "")} <span>\u25BE</span></button></label>
           <label>Repeats (label)${freqSelect(e || { freq: "irregular", freqAuto: true }, `data-labelfreq="${esc(t.label)}"`)}</label>
         </div>
+        <div class="row" style="font-size:13px">${e && e.freqRule ? `<span class="muted">Repeats \u201C${esc(e.freq)}\u201D because of a regularity rule.</span> <button class="btn link" data-sh-rec="${esc(e.freqRule)}">Edit rule</button>` : `<button class="btn link" data-sh-rec="" data-rec-from="${esc(t.id)}">Regular only for some amounts\u2026</button>`}</div>
         <div><h3 style="margin:4px 0">Tags</h3><div class="row">${tagChips(parent.tags, true) || '<span class="muted">No tags</span>'}</div>
           <div class="row" style="margin-top:6px"><input type="text" id="tag-in" list="tags-dl" placeholder="Add a tag, e.g. new-home" autocomplete="off" style="flex:1;min-width:160px"><button class="btn" data-tagadd="${esc(parent.id)}">Add tag</button></div>
           <datalist id="tags-dl">${allTags().map((x) => `<option value="${esc(x)}">`).join("")}</datalist></div>
@@ -2875,8 +2947,40 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
           <label>Repeats<select id="ps-rep">${["once", "monthly", "quarterly", "yearly", "weekly"].map((r) => `<option ${r === (p.repeat || "once") ? "selected" : ""}>${r}</option>`).join("")}</select></label>
           <label>Until (optional)<input type="date" id="ps-until" value="${esc(p.until || "")}"></label>
           <label>Note<input type="text" id="ps-note" value="${esc(p.note || "")}"></label>
+          <label>Tags (comma separated)<input type="text" id="ps-tags" value="${esc((p.tags || []).join(", "))}" placeholder="e.g. new-home" autocomplete="off"></label>
         </div><datalist id="ps-labels">${Object.keys(S.cfg.labels).sort().map((l) => `<option value="${esc(l)}">`).join("")}</datalist>
         <div class="row"><button class="btn primary" data-ps-save="${esc(s.id || "")}">${s.id ? "Save" : "Add"}</button>${s.id ? `<button class="btn" data-delplan="${esc(s.id)}">Delete</button>` : ""}</div>
+      </div>`;
+    }
+    if (s.type === "rec") {
+      const r = (S.cfg.recurring || []).find((x) => x.id === s.id) || s.pre || { label: "", cat: "", contains: "", min: null, max: null, freq: "monthly" };
+      const n = D.E.filter((e) => recMatch(r, e.t, e.cat)).length;
+      return `${H(s.id ? "Regularity rule" : "New regularity rule")}<div class="sheet-scroll">
+        <p class="muted" style="margin:0;font-size:13px">Transactions that match everything you fill in get the \u201CRepeats\u201D value below. Leave a field empty to ignore it.</p>
+        <div class="formgrid">
+          <label>Label<input type="text" id="rr-label" list="rr-labels" value="${esc(r.label || "")}" autocomplete="off"></label>
+          <label>Category<select id="rr-cat"><option value="">any</option>${catOptions(r.cat || "")}</select></label>
+          <label>Payee or message contains<input type="text" id="rr-text" value="${esc(r.contains || "")}" autocomplete="off"></label>
+          <label>Amount from \u20AC<input type="text" id="rr-min" inputmode="decimal" value="${r.min != null ? esc(String(r.min).replace(".", ",")) : ""}" autocomplete="off"></label>
+          <label>Amount to \u20AC<input type="text" id="rr-max" inputmode="decimal" value="${r.max != null ? esc(String(r.max).replace(".", ",")) : ""}" autocomplete="off"></label>
+          <label>Repeats<select id="rr-freq">${FREQS.map((f) => `<option ${f === r.freq ? "selected" : ""}>${f}</option>`).join("")}</select></label>
+        </div><datalist id="rr-labels">${Object.keys(S.cfg.labels).sort().map((l) => `<option value="${esc(l)}">`).join("")}</datalist>
+        ${s.id ? `<p class="muted" style="margin:0;font-size:13px">Matches ${n} transaction${n === 1 ? "" : "s"} now.</p>` : ""}
+        <div class="row"><button class="btn primary" data-rec-save="${esc(s.id || "")}">Save</button>${s.id ? `<button class="btn" data-rec-del="${esc(s.id)}">Delete</button>` : ""}</div>
+      </div>`;
+    }
+    if (s.type === "occ") {
+      const it = findOcc(s.id);
+      if (!it) return H("Upcoming") + '<p class="muted">This item is no longer in the plan.</p>';
+      const links = S.cfg.planLinks || {};
+      const taken = new Set(Object.entries(links).filter(([k]) => k !== it.id).map(([, v]) => v));
+      const cands = D.E.filter((e) => Math.sign(e.t.amount) === Math.sign(it.amount) && Math.abs((new Date(e.t.date) - new Date(it.date)) / 864e5) <= 45 && !taken.has(e.t.id)).sort((a, b) => (b.t.label === it.label) - (a.t.label === it.label) || Math.abs(a.t.amount - it.amount) - Math.abs(b.t.amount - it.amount)).slice(0, 12);
+      return `${H(esc(it.label))}<div class="sheet-scroll">
+        <div class="sub" style="max-width:none">${dLabel(it.date)} \xB7 <b class="num">${fmt(it.amount)}</b> \xB7 ${esc(it.cat)} \xB7 ${it.src === "planned" ? "planned by you" : "predicted from history"}</div>
+        ${it.skipped ? `<div class="notice">Skipped: not expected this time.</div><button class="btn" data-occ-undo="${esc(it.id)}">Undo skip</button>` : it.paid ? `<div class="notice">\u2713 ${it.linked ? "Linked to" : "Matched automatically with"}: ${esc(it.paid.payee)} \xB7 ${dLabel(it.paid.date)} \xB7 ${fmt(it.paid.amount)}</div>${it.linked ? `<button class="btn" data-occ-undo="${esc(it.id)}">Undo link</button>` : ""}` : `<h3>Already paid? Link it to the transaction</h3>
+            ${cands.length ? `<div class="setgroup">${cands.map((e) => `<button class="setrow" data-occ-link="${esc(e.t.id)}"><span>${dLabel(e.t.date)} \xB7 <b>${esc(e.t.payee)}</b><span class="sub" style="display:block;max-width:none">${esc(e.t.label)} \xB7 ${esc(e.cat)}</span></span><span class="num">${fmt(e.t.amount)}</span></button>`).join("")}</div>` : '<p class="muted">No transactions within 45 days of this date.</p>'}
+            <h3>Not happening this time?</h3><button class="btn" data-occ-skip="${esc(it.id)}">Skip ${dLabel(it.date)}</button>`}
+        ${it.src === "planned" ? `<button class="btn" data-sh-plan="${esc(it.planId)}">Edit the planned item</button>` : ""}
       </div>`;
     }
     if (s.type === "bulktag") {
@@ -2976,7 +3080,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
         label: d.pickCat,
         txId: d.pickTx || null,
         current: ee ? ee.cat : (_a = S.cfg.labels[d.pickCat]) == null ? void 0 : _a.cat,
-        scope: ee && ee.t.cat ? "one" : "all"
+        scope: ee ? "one" : "all"
       });
     }
     if ("pkClose" in d) return closePicker();
@@ -3081,7 +3185,12 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
         return;
       }
       S.selMonth = S.selMonth === d.month ? null : d.month;
-      return render();
+      render();
+      if (S.selMonth) {
+        const tgt = document.getElementById(S.view === "plan" ? "planlist" : "txpanel");
+        if (tgt) tgt.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      return;
     }
     if ("clearmonth" in d) {
       S.selMonth = null;
@@ -3790,7 +3899,7 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
       const label = $("#ps-label").value.trim();
       if (!label) return toast("Enter what it is (label)");
       const cat = $("#ps-cat").value;
-      const p = { id: d.psSave || newId("p"), date: $("#ps-date").value || TODAY_ISO, amount: $("#ps-dir").value === "in" ? amt : -amt, label, repeat: $("#ps-rep").value, until: $("#ps-until").value || null, note: $("#ps-note").value.trim() };
+      const p = { id: d.psSave || newId("p"), date: $("#ps-date").value || TODAY_ISO, amount: $("#ps-dir").value === "in" ? amt : -amt, label, repeat: $("#ps-rep").value, until: $("#ps-until").value || null, note: $("#ps-note").value.trim(), tags: $("#ps-tags").value.split(",").map((x) => x.trim().replace(/^#/, "")).filter(Boolean) };
       S.cfg.planned = (S.cfg.planned || []).filter((x) => x.id !== p.id);
       S.cfg.planned.push(p);
       if (cat) S.cfg.labels[label] = Object.assign(S.cfg.labels[label] || { freq: null }, { cat });
@@ -3897,6 +4006,121 @@ button.setrow:hover,button.sethead:hover{background:var(--surface-2)}
         i.focus();
         i.setSelectionRange(pos, pos);
       }
+    }
+  });
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-clearsearch],[data-planclear],[data-sh-occ],[data-occ-link],[data-occ-skip],[data-occ-undo],[data-sh-rec],[data-rec-save],[data-rec-del]");
+    if (!el) return;
+    const d = el.dataset, s = S.sheet;
+    if (d.clearsearch) {
+      if (d.clearsearch === "tx-q") S.tx.q = "";
+      else if (d.clearsearch === "lab-q") S.labQ = "";
+      else if (d.clearsearch === "plan-q") S.planF.q = "";
+      render();
+      const i = document.getElementById(d.clearsearch);
+      if (i) i.focus();
+      return;
+    }
+    if ("planclear" in d) {
+      S.planF = { q: "", cat: "", tag: "" };
+      S.selMonth = null;
+      return render();
+    }
+    if (d.shOcc) return openSheet({ type: "occ", id: d.shOcc });
+    if (d.occLink) {
+      S.cfg.planLinks = S.cfg.planLinks || {};
+      S.cfg.planLinks[s.id] = d.occLink;
+      if (S.cfg.planSkips) delete S.cfg.planSkips[s.id];
+      markDirty("config");
+      toast("Linked: marked as paid");
+      return closeSheet();
+    }
+    if (d.occSkip) {
+      S.cfg.planSkips = S.cfg.planSkips || {};
+      S.cfg.planSkips[d.occSkip] = true;
+      markDirty("config");
+      toast("Skipped this time");
+      return closeSheet();
+    }
+    if (d.occUndo) {
+      if (S.cfg.planSkips) delete S.cfg.planSkips[d.occUndo];
+      if (S.cfg.planLinks) delete S.cfg.planLinks[d.occUndo];
+      markDirty("config");
+      toast("Undone");
+      return renderSheet(), render();
+    }
+    if (d.shRec !== void 0) {
+      let pre = null;
+      if (d.recFrom) {
+        const pr = partRef(d.recFrom);
+        const t = pr ? expandTx(pr.parent)[pr.n] : txById(d.recFrom)[0];
+        if (t) {
+          const a = Math.abs(t.amount);
+          pre = { label: t.label, cat: "", contains: "", min: Math.floor(a * 0.9), max: Math.ceil(a * 1.1), freq: "monthly" };
+        }
+      }
+      return openSheet({ type: "rec", id: d.shRec, pre });
+    }
+    if (d.recSave !== void 0) {
+      const num = (v) => {
+        v = v.trim();
+        if (!v) return null;
+        const n2 = parseFloat(v.replace(/\s/g, "").replace(",", "."));
+        return isFinite(n2) ? Math.abs(n2) : null;
+      };
+      const r = { id: d.recSave || newId("q"), label: $("#rr-label").value.trim(), cat: $("#rr-cat").value, contains: $("#rr-text").value.trim(), min: num($("#rr-min").value), max: num($("#rr-max").value), freq: $("#rr-freq").value };
+      if (!r.label && !r.cat && !r.contains) return toast("Fill in at least a label, a category or a text");
+      if (r.min != null && r.max != null && r.min > r.max) [r.min, r.max] = [r.max, r.min];
+      S.cfg.recurring = (S.cfg.recurring || []).filter((x) => x.id !== r.id);
+      S.cfg.recurring.push(r);
+      markDirty("config");
+      derive();
+      const n = D.E.filter((e2) => recMatch(r, e2.t, e2.cat)).length;
+      toast(`Rule saved \xB7 ${n} transaction${n === 1 ? "" : "s"} now ${r.freq}`);
+      return closeSheet();
+    }
+    if (d.recDel) {
+      S.cfg.recurring = (S.cfg.recurring || []).filter((x) => x.id !== d.recDel);
+      markDirty("config");
+      toast("Rule deleted");
+      return closeSheet();
+    }
+  });
+  document.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.id === "plan-cat") {
+      S.planF.cat = el.value;
+      return render();
+    }
+    if (el.id === "plan-tag") {
+      S.planF.tag = el.value;
+      return render();
+    }
+    if (el.id === "plan-month") {
+      S.selMonth = el.value || null;
+      return render();
+    }
+  });
+  let planQT;
+  document.addEventListener("input", (e) => {
+    const el = e.target;
+    const box = el.closest && el.closest(".searchbox");
+    if (box) {
+      const b = box.querySelector(".sclear");
+      if (b) b.hidden = !el.value;
+    }
+    if (el.id === "plan-q") {
+      clearTimeout(planQT);
+      const v = el.value;
+      planQT = setTimeout(() => {
+        S.planF.q = v;
+        render();
+        const i = $("#plan-q");
+        if (i) {
+          i.focus();
+          i.setSelectionRange(v.length, v.length);
+        }
+      }, 250);
     }
   });
   if (window.pdfjsLib && window.pdfjsWorker) pdfjsLib.GlobalWorkerOptions.workerSrc = "";
